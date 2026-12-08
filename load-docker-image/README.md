@@ -7,14 +7,15 @@ the `save-docker-image` action.
 
 ### Basic usage
 
+Give it the same `images` list the matching `save-docker-image` step used — both derive the
+same artifact name from it, so nothing else needs to be kept in sync by hand:
+
 ```yaml
 - name: Load Docker images
   uses: apicurio/apicurio-github-actions/load-docker-image@v3
+  with:
+    images: my-app:${{ github.sha }}
 ```
-
-The default `artifact-name` (`docker-images`) matches `save-docker-image`'s own default, so
-if only one `save-docker-image` step ran in the job this produced the images for, no input
-is needed at all.
 
 ### Multi-job workflow
 
@@ -33,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: apicurio/apicurio-github-actions/load-docker-image@v3
+      with:
+        images: my-app:${{ github.sha }}
     - run: docker run --rm my-app:${{ github.sha }} npm test
 ```
 
@@ -44,6 +47,7 @@ any Minikube driver other than `none` (see `setup-minikube`'s `driver` input):
 ```yaml
 - uses: apicurio/apicurio-github-actions/load-docker-image@v3
   with:
+    images: my-app:${{ github.sha }}
     minikube: 'true'
 ```
 
@@ -51,10 +55,11 @@ With `driver: none`, the node *is* the runner, so a plain `docker load` already 
 image visible to it (IfNotPresent semantics); `minikube: true` would just be redundant work
 there.
 
-### Matching a non-default artifact name
+### Matching an explicit artifact name
 
-If the `save-docker-image` step used a custom `artifact-name` (for example, because the job
-called it more than once), pass the same name here:
+If the `save-docker-image` step used an explicit `artifact-name` (for example, because the
+job called it more than once, or because this load step only needs a subset of what was
+saved — see `save-docker-image`'s README), pass the same name here instead of `images`:
 
 ```yaml
 - uses: apicurio/apicurio-github-actions/load-docker-image@v3
@@ -66,8 +71,11 @@ called it more than once), pass the same name here:
 
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
-| `artifact-name` | Name of the artifact created by `save-docker-image`. Must match what that step used. | ❌ No | `docker-images` |
+| `images` | The same `images` list the matching `save-docker-image` step used, to derive the artifact name — not which images to load; `docker load` always restores everything in the tar. Needed unless `artifact-name` is given instead. | ❌ No* | - |
+| `artifact-name` | Name of the artifact, if the save step used an explicit one. | ❌ No* | - |
 | `minikube` | Also run `minikube image load` for each loaded image | ❌ No | `false` |
+
+\* One of `images` or `artifact-name` is required.
 
 ## Outputs
 

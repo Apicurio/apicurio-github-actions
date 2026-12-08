@@ -26,10 +26,12 @@ artifact in the consuming job:
     images: |
       my-app:${{ github.sha }}
       my-sidecar:${{ github.sha }}
-    artifact-name: 'my-images'
 ```
 
 ### Multi-job workflow
+
+The matching `load-docker-image` step needs no `artifact-name` either — passing it the
+same `images` list derives the same name automatically:
 
 ```yaml
 jobs:
@@ -49,6 +51,8 @@ jobs:
     steps:
     - name: Load Docker image
       uses: apicurio/apicurio-github-actions/load-docker-image@v3
+      with:
+        images: my-app:${{ github.sha }}
     - run: docker run --rm my-app:${{ github.sha }} echo ok
 ```
 
@@ -57,15 +61,24 @@ jobs:
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
 | `images` | Image references to save, one per line (e.g. `my-app:latest`). All saved together into one tar. | ✅ Yes | - |
-| `artifact-name` | Name for the uploaded artifact. Give each `save-docker-image` step in the same job its own name if you call it more than once. | ❌ No | `docker-images` |
+| `artifact-name` | Name for the uploaded artifact. Left empty, it's derived from `images` (see [Automatic artifact naming](#automatic-artifact-naming)). | ❌ No | *(derived)* |
 | `retention-days` | Number of days to retain the artifact | ❌ No | `1` |
 
 ## Outputs
 
 | Output | Description |
 |--------|-------------|
-| `images` | The image references actually saved, one per line (normalized) — pass this straight to `load-docker-image`'s own `images` input if you need it there, or just rely on `artifact-name` matching |
+| `images` | The image references actually saved, one per line (normalized) |
+| `artifact-name` | The artifact name used, explicit or derived — useful for logging, or to pass to a `load-docker-image` step explicitly if you'd rather not repeat the full `images` list there |
 | `file-size` | Size of the saved tar file in bytes |
+
+## Automatic artifact naming
+
+Left empty, `artifact-name` is derived deterministically from `images` (`scripts/derive-artifact-name.sh`): each image's registry host, if it has one, is stripped (which registry a job happens to push to or pull from is incidental to an image's identity for this purpose), the remaining `name:tag` is hashed, and the hashes are sorted — so the exact same set of images always derives the same name, whatever order they're listed in, and a matching `load-docker-image` step needs nothing more than the same `images` list to find the right artifact.
+
+**A load step that only needs some of what was saved still has to list every image the save step did**, not just the subset it needs, for the derived name to match — the derivation has no way to know a shorter list is a subset of a longer one rather than a genuinely different set. If that's inconvenient, give both the save and the matching load step the same explicit `artifact-name` instead; see [A job calling it more than once](#a-job-calling-it-more-than-once).
+
+Two registries that use different path depths for what a human would call "the same image" (for example `quay.io/apicurio/apicurio-registry` vs. `localhost:5000/apicurio-registry`) will still hash differently — the stripping only removes one leading registry-host segment, not path differences beyond that. Use an explicit `artifact-name` if save and load genuinely reference an image under different registries like this.
 
 ## A job calling it more than once
 

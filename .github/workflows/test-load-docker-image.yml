@@ -20,22 +20,23 @@ jobs:
         docker tag alpine:3.19 test-load-a:1
         docker tag alpine:3.19 test-load-b:1
 
-    - name: Save test images (single artifact, two images)
+    - name: Save test images (auto-derived artifact-name, two images)
       uses: ./save-docker-image
       with:
         images: |
           test-load-a:1
           test-load-b:1
-        artifact-name: 'test-load-images'
 
     - name: Remove local images to test loading
       run: docker rmi test-load-a:1 test-load-b:1
 
-    - name: Test basic usage
+    - name: Test loading by passing the same images list (auto-derived name)
       id: test-basic
       uses: ./load-docker-image
       with:
-        artifact-name: 'test-load-images'
+        images: |
+          test-load-a:1
+          test-load-b:1
 
     - name: Verify basic test output
       run: |
@@ -62,17 +63,65 @@ jobs:
           exit 1
         fi
 
-        echo "✅ Basic test passed"
+        echo "✅ Basic test passed (auto-derived artifact name matched between save and load)"
 
     - name: Test loaded image actually runs
       run: |
         docker run --rm test-load-a:1 echo "loaded image works"
 
+    - name: Test order-independence of the images list between save and load
+      run: |
+        docker rmi test-load-a:1 test-load-b:1
+      # The load step below lists the images in the opposite order from the save
+      # step above, and must still find the same artifact.
+
+    - name: Load with images listed in the opposite order
+      id: test-reordered
+      uses: ./load-docker-image
+      with:
+        images: |
+          test-load-b:1
+          test-load-a:1
+
+    - name: Verify reordered load found the same artifact
+      run: |
+        if ! docker images | grep -q "test-load-a"; then
+          echo "❌ Error: reordered images list did not find the matching artifact"
+          exit 1
+        fi
+        echo "✅ Order-independence test passed"
+
+    - name: Test explicit artifact-name override
+      run: |
+        docker rmi test-load-a:1 test-load-b:1
+
+    - name: Save with an explicit artifact-name
+      uses: ./save-docker-image
+      with:
+        images: test-load-a:1
+        artifact-name: 'explicit-name-test'
+
+    - name: Load with the matching explicit artifact-name
+      id: test-explicit
+      uses: ./load-docker-image
+      with:
+        artifact-name: 'explicit-name-test'
+
+    - name: Verify explicit artifact-name test
+      run: |
+        if ! docker images | grep -q "test-load-a"; then
+          echo "❌ Error: explicit artifact-name did not load the image"
+          exit 1
+        fi
+        echo "✅ Explicit artifact-name test passed"
+
     - name: Test summary
       run: |
         echo "## Test Results 🧪" >> $GITHUB_STEP_SUMMARY
-        echo "✅ Basic usage test (multi-image artifact): PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Basic usage test (auto-derived name, multi-image artifact): PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Loaded image runs: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Order-independence test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Explicit artifact-name override test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "- Loaded: \`${{ steps.test-basic.outputs.images }}\`" >> $GITHUB_STEP_SUMMARY
         echo "- File size: ${{ steps.test-basic.outputs.file-size }} bytes" >> $GITHUB_STEP_SUMMARY
 
@@ -97,3 +146,16 @@ jobs:
           exit 1
         fi
         echo "✅ Error handling test passed - action correctly failed with non-existent artifact"
+
+    - name: Test with neither images nor artifact-name (should fail)
+      id: test-error-neither
+      continue-on-error: true
+      uses: ./load-docker-image
+
+    - name: Verify neither-input error handling
+      run: |
+        if [ "${{ steps.test-error-neither.outcome }}" = "success" ]; then
+          echo "❌ Error: Action should have failed with neither images nor artifact-name"
+          exit 1
+        fi
+        echo "✅ Neither-input error handling test passed"
