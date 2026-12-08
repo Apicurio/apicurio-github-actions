@@ -38,10 +38,24 @@ inputs:
       workflow is using.
     required: false
     default: 'false'
+  push-to:
+    description: |
+      Registry host to push every loaded image to afterward (e.g. localhost:5000), such as
+      a per-job local registry pods in a driver: none Minikube cluster pull from. Each
+      image's own registry host, if it has one, is replaced (not just prefixed) with this
+      one before pushing -- giving the same value already in an image's own reference, as
+      apicurio-registry's operator.yaml images already are, re-pushes it under the same
+      name, a safe no-op retag. Left empty (the default), nothing is pushed; the loaded
+      images stay local-daemon-only, as before this input existed.
+    required: false
+    default: ''
 
 outputs:
   images:
-    description: 'The image references actually loaded, one per line, as reported by docker load.'
+    description: |
+      The image references actually loaded, one per line, as reported by docker load --
+      or, if `push-to` was given, the pushed references instead (what's actually usable
+      from that registry now, which is what a caller's later steps should reference).
     value: ${{ steps.load.outputs.images }}
   file-size:
     description: 'Size of the downloaded tar file in bytes'
@@ -76,6 +90,24 @@ runs:
         echo "artifact-name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
 
     - name: Download Docker images artifact
+      id: download
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.resolve.outputs.artifact-name }}
+        path: /tmp/apicurio-docker-images-download
+
+    # A just-uploaded artifact can take a moment to become downloadable, even once it's
+    # listed -- one retry, after a short wait, absorbs that without every caller needing
+    # its own workaround.
+    - name: Wait before retrying the download
+      if: steps.download.outcome == 'failure'
+      shell: bash
+      run: sleep 5
+
+    - name: Retry downloading Docker images artifact
+      id: download-retry
+      if: steps.download.outcome == 'failure'
       uses: actions/download-artifact@v4
       with:
         name: ${{ steps.resolve.outputs.artifact-name }}
@@ -86,6 +118,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        if [ "${{ steps.download.outcome }}" = "failure" ] && [ "${{ steps.download-retry.outcome }}" = "failure" ]; then
+          echo "::error::could not download artifact '${{ steps.resolve.outputs.artifact-name }}' after a retry"
+          exit 1
+        fi
+
         IMAGE_FILE="/tmp/apicurio-docker-images-download/${{ steps.resolve.outputs.artifact-name }}.tar"
 
         if [ ! -f "${IMAGE_FILE}" ]; then
@@ -113,6 +150,20 @@ runs:
             echo "🚀 Loading ${image} into minikube..."
             minikube image load "${image}"
           done
+        fi
+
+        PUSH_TO="${{ inputs.push-to }}"
+        if [ -n "${PUSH_TO}" ]; then
+          pushed=()
+          for image in "${images[@]}"; do
+            name_tag="$("${GITHUB_ACTION_PATH}/../scripts/strip-registry.sh" "${image}")"
+            new_ref="${PUSH_TO}/${name_tag}"
+            echo "🚀 Pushing ${new_ref} (from ${image})..."
+            docker tag "${image}" "${new_ref}"
+            docker push "${new_ref}"
+            pushed+=("${new_ref}")
+          done
+          images=("${pushed[@]}")
         fi
 
         echo "📋 Current Docker images:"

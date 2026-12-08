@@ -23,21 +23,35 @@ self_dir="$(dirname "${BASH_SOURCE[0]}")"
 
 wanted="$("$self_dir/image-hashes.sh")"
 
-artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --paginate)"
-
+# A just-uploaded artifact can take a moment to appear in this listing -- seen directly:
+# a save-docker-image upload finalized, and a load-docker-image call half a second later
+# found no artifacts at all yet. A few retries absorb that without making every caller
+# that isn't racing a fresh upload wait for it.
 matches=()
-while IFS= read -r name; do
-  [ -z "${name}" ] && continue
-  case "$name" in
-    images-*) ;;
-    *) continue ;;
-  esac
-  candidate_hashes="$(echo "${name#images-}" | tr '-' '\n' | sort)"
-  # Every wanted hash must appear in the candidate's hashes for it to be a superset.
-  if [ -z "$(comm -23 <(echo "${wanted}") <(echo "${candidate_hashes}"))" ]; then
-    matches+=("$name")
+for attempt in 1 2 3; do
+  artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --paginate)"
+
+  matches=()
+  while IFS= read -r name; do
+    [ -z "${name}" ] && continue
+    case "$name" in
+      images-*) ;;
+      *) continue ;;
+    esac
+    candidate_hashes="$(echo "${name#images-}" | tr '-' '\n' | sort)"
+    # Every wanted hash must appear in the candidate's hashes for it to be a superset.
+    if [ -z "$(comm -23 <(echo "${wanted}") <(echo "${candidate_hashes}"))" ]; then
+      matches+=("$name")
+    fi
+  done < <(echo "${artifacts_json}" | jq -r '.artifacts[].name')
+
+  # Ambiguity is a real result, not a propagation lag -- no point retrying it.
+  if [ "${#matches[@]}" -ne 0 ] || [ "$attempt" -eq 3 ]; then
+    break
   fi
-done < <(echo "${artifacts_json}" | jq -r '.artifacts[].name')
+  echo "::notice::no match on attempt ${attempt}/3 -- a just-uploaded artifact can take a moment to list; retrying" >&2
+  sleep 3
+done
 
 if [ "${#matches[@]}" -eq 0 ]; then
   echo "::warning::no artifact in this run matched the requested images; falling back to the exact-list derivation" >&2

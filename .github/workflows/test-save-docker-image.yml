@@ -122,12 +122,35 @@ jobs:
         fi
         echo "✅ Round-trip load test passed"
 
+    - name: Ensure the pull-test image isn't already present
+      run: docker rmi busybox:1.36 2>/dev/null || true
+
+    - name: Test saving an image not already present locally (pulls it first)
+      id: test-pull
+      uses: ./save-docker-image
+      with:
+        images: busybox:1.36
+        artifact-name: 'test-pull'
+
+    - name: Verify the pull-then-save test
+      run: |
+        if [ "${{ steps.test-pull.outputs.images }}" != "busybox:1.36" ]; then
+          echo "❌ Error: unexpected images output"
+          exit 1
+        fi
+        if [ ! -f /tmp/apicurio-docker-images/test-pull.tar ]; then
+          echo "❌ Error: expected tar not found -- save did not pull the missing image"
+          exit 1
+        fi
+        echo "✅ Pull-then-save test passed"
+
     - name: Test summary
       run: |
         echo "## Test Results 🧪" >> $GITHUB_STEP_SUMMARY
         echo "✅ Single image (explicit artifact-name) test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Multi-image (auto-derived artifact-name) test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Round-trip load test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Pull-then-save test: PASSED" >> $GITHUB_STEP_SUMMARY
 
   test-error-handling:
     runs-on: ubuntu-latest

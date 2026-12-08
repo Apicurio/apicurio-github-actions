@@ -162,6 +162,35 @@ jobs:
         fi
         echo "✅ Subset lookup test passed"
 
+    - name: Start a local registry for the push-to test
+      run: |
+        docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
+        for i in $(seq 1 20); do
+          curl -sf http://localhost:5000/v2/ >/dev/null 2>&1 && break
+          sleep 0.5
+        done
+        curl -sf http://localhost:5000/v2/
+
+    - name: Load with push-to a local registry
+      id: test-push-to
+      uses: ./load-docker-image
+      with:
+        artifact-name: 'explicit-name-test'
+        push-to: 'localhost:5000'
+
+    - name: Verify push-to retagged and pushed the image
+      run: |
+        echo "Pushed images: ${{ steps.test-push-to.outputs.images }}"
+        if [ "${{ steps.test-push-to.outputs.images }}" != "localhost:5000/test-load-a:1" ]; then
+          echo "❌ Error: expected the pushed reference, got: ${{ steps.test-push-to.outputs.images }}"
+          exit 1
+        fi
+        # Prove it's actually in the registry, not just locally tagged: remove the local
+        # tag and pull it back.
+        docker rmi localhost:5000/test-load-a:1
+        docker pull localhost:5000/test-load-a:1
+        echo "✅ push-to test passed"
+
     - name: Test summary
       run: |
         echo "## Test Results 🧪" >> $GITHUB_STEP_SUMMARY
@@ -169,6 +198,8 @@ jobs:
         echo "✅ Loaded image runs: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Order-independence test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Explicit artifact-name override test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Subset lookup test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ push-to test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "- Loaded: \`${{ steps.test-basic.outputs.images }}\`" >> $GITHUB_STEP_SUMMARY
         echo "- File size: ${{ steps.test-basic.outputs.file-size }} bytes" >> $GITHUB_STEP_SUMMARY
 
