@@ -74,11 +74,11 @@ jobs:
 
 ## Automatic artifact naming
 
-Left empty, `artifact-name` is derived deterministically from `images` (`scripts/derive-artifact-name.sh`): each image's registry host, if it has one, is stripped (which registry a job happens to push to or pull from is incidental to an image's identity for this purpose), the remaining `name:tag` is hashed, and the hashes are sorted — so the exact same set of images always derives the same name, whatever order they're listed in, and a matching `load-docker-image` step needs nothing more than the same `images` list to find the right artifact.
+Left empty, `artifact-name` is derived deterministically from `images` (`scripts/derive-artifact-name.sh`): each full image reference is hashed as given, and the hashes are sorted — so the exact same set of images always derives the same name, whatever order they're listed in, and a matching `load-docker-image` step needs nothing more than the same `images` list to find the right artifact.
+
+**The full reference has to match exactly, registry included.** `localhost:5000/my-app:latest` and `my-app:latest` derive different names, even though they might refer to "the same" image in a human's head — retag an image first (`docker tag`) if save and load need to reference it under different strings, or give both an explicit, matching `artifact-name` instead.
 
 **A `load-docker-image` step that only needs some of what was saved can just list that subset** — it looks up this run's own artifacts via the Actions API to find the one that covers it, rather than requiring the exact, full list back. See `load-docker-image`'s README for what that needs (`actions: read` on the token) and when it falls back to requiring the exact list instead.
-
-Two registries that use different path depths for what a human would call "the same image" (for example `quay.io/apicurio/apicurio-registry` vs. `localhost:5000/apicurio-registry`) will still hash differently — the stripping only removes one leading registry-host segment, not path differences beyond that. Use an explicit `artifact-name` if save and load genuinely reference an image under different registries like this.
 
 ## A job calling it more than once
 
