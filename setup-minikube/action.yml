@@ -35,7 +35,15 @@ inputs:
     required: false
     default: 'v1.33.3'
   driver:
-    description: 'Minikube driver to use'
+    description: |
+      Minikube driver to use. With 'none', the cluster runs directly on this runner,
+      sharing its Docker daemon and network -- a plain `docker load` (load-docker-image's
+      default) already makes an image visible to the cluster, and 'localhost:<port>' is
+      reachable from inside it without extra steps. With any other driver (the default,
+      'docker', included), the node is a separate container/VM with its own image store
+      and network namespace, so an image loaded on the runner isn't automatically visible
+      to it: use load-docker-image's `minikube: true` to load into the node too, or push
+      images the node can actually reach.
     required: false
     default: 'docker'
   start-args:
