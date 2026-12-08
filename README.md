@@ -7,16 +7,17 @@ A repository to hold custom GitHub Actions used for Apicurio projects.
 ## Available Actions
 
 ### 🐳 [Save Docker Image](./save-docker-image)
-Save a Docker image to a tar file for later use, caching, or distribution.
+Save one or more Docker images, together, into a single tar artifact for use in another job.
+See its [README](./save-docker-image/README.md), and [Load Docker Image](./load-docker-image)'s, for the matching load side.
 
 **Usage:**
 ```yaml
-- name: Save Docker Image
-  uses: apicurio/apicurio-github-actions/save-docker-image@v2
+- name: Save Docker images
+  uses: apicurio/apicurio-github-actions/save-docker-image@v3
   with:
-    image-name: 'my-app'
-    tag: 'latest'
-    output-path: './my-app.tar'
+    images: |
+      my-app:${{ github.sha }}
+      my-sidecar:${{ github.sha }}
 ```
 
 ### 🔔 [Notify Slack](./notify-slack)
