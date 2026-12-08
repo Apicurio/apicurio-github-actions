@@ -43,9 +43,12 @@ runs:
     - name: Save Docker images
       id: save
       shell: bash
+      env:
+        IMAGES_INPUT: ${{ inputs.images }}
+        ARTIFACT_NAME_INPUT: ${{ inputs.artifact-name }}
       run: |
         set -euo pipefail
-        mapfile -t images <<< "${{ inputs.images }}"
+        mapfile -t images <<< "${IMAGES_INPUT}"
         resolved=()
         for image in "${images[@]}"; do
           image="${image#"${image%%[![:space:]]*}"}"
@@ -58,16 +61,30 @@ runs:
           exit 1
         fi
 
-        ARTIFACT_NAME="${{ inputs.artifact-name }}"
+        ARTIFACT_NAME="${ARTIFACT_NAME_INPUT}"
         if [ -z "${ARTIFACT_NAME}" ]; then
           ARTIFACT_NAME=$(printf '%s\n' "${resolved[@]}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
         fi
 
         echo "Saving ${#resolved[@]} image(s) to artifact '${ARTIFACT_NAME}': ${resolved[*]}"
 
+        # `docker save` exports every local tag of a repository when given a tagless
+        # reference, not just 'latest' as the images input's description promises -- so
+        # a tagless reference is given an explicit ':latest' for the save command only;
+        # the strings used for hashing/output/artifact-name matching are untouched.
+        save_args=()
+        for image in "${resolved[@]}"; do
+          last_segment="${image##*/}"
+          if [[ "${last_segment}" != *:* ]]; then
+            save_args+=("${image}:latest")
+          else
+            save_args+=("${image}")
+          fi
+        done
+
         mkdir -p /tmp/apicurio-docker-images
         OUTPUT_PATH="/tmp/apicurio-docker-images/${ARTIFACT_NAME}.tar"
-        docker save "${resolved[@]}" -o "${OUTPUT_PATH}"
+        docker save "${save_args[@]}" -o "${OUTPUT_PATH}"
 
         FILE_SIZE=$(stat -c%s "${OUTPUT_PATH}" 2>/dev/null || stat -f%z "${OUTPUT_PATH}" 2>/dev/null || echo "unknown")
         echo "✅ Saved to ${OUTPUT_PATH} (${FILE_SIZE} bytes)"
@@ -88,3 +105,7 @@ runs:
         path: ${{ steps.save.outputs.path }}
         retention-days: ${{ inputs.retention-days }}
         compression-level: 0
+        # An explicit artifact-name starting with '.' (e.g. '.images') makes the tar's
+        # basename hidden (e.g. '.images.tar'); upload-artifact excludes hidden files
+        # by default.
+        include-hidden-files: true

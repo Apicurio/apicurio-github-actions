@@ -52,9 +52,11 @@ jobs:
               - '.github/workflows/verify.yml'
             load-docker-image:
               - 'load-docker-image/**'
+              - 'scripts/**'
               - '.github/workflows/test-load-docker-image.yml'
             save-docker-image:
               - 'save-docker-image/**'
+              - 'scripts/**'
               - '.github/workflows/test-save-docker-image.yml'
             setup-minikube:
               - 'setup-minikube/**'

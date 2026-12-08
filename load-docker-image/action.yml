@@ -69,11 +69,13 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        IMAGES_INPUT: ${{ inputs.images }}
+        ARTIFACT_NAME_INPUT: ${{ inputs.artifact-name }}
       run: |
         set -euo pipefail
-        ARTIFACT_NAME="${{ inputs.artifact-name }}"
+        ARTIFACT_NAME="${ARTIFACT_NAME_INPUT}"
         if [ -z "${ARTIFACT_NAME}" ]; then
-          IMAGES="${{ inputs.images }}"
+          IMAGES="${IMAGES_INPUT}"
           if [ -z "${IMAGES}" ]; then
             echo "::error::give either 'images' (the matching save-docker-image step's list, or a subset) or an explicit 'artifact-name'"
             exit 1
@@ -116,14 +118,18 @@ runs:
     - name: Load Docker images
       id: load
       shell: bash
+      env:
+        ARTIFACT_NAME: ${{ steps.resolve.outputs.artifact-name }}
+        MINIKUBE_INPUT: ${{ inputs.minikube }}
+        PUSH_TO_INPUT: ${{ inputs.push-to }}
       run: |
         set -euo pipefail
         if [ "${{ steps.download.outcome }}" = "failure" ] && [ "${{ steps.download-retry.outcome }}" = "failure" ]; then
-          echo "::error::could not download artifact '${{ steps.resolve.outputs.artifact-name }}' after a retry"
+          echo "::error::could not download artifact '${ARTIFACT_NAME}' after a retry"
           exit 1
         fi
 
-        IMAGE_FILE="/tmp/apicurio-docker-images-download/${{ steps.resolve.outputs.artifact-name }}.tar"
+        IMAGE_FILE="/tmp/apicurio-docker-images-download/${ARTIFACT_NAME}.tar"
 
         if [ ! -f "${IMAGE_FILE}" ]; then
           echo "::error::Downloaded tar not found: ${IMAGE_FILE}"
@@ -145,19 +151,37 @@ runs:
         fi
         echo "✅ Loaded ${#images[@]} image(s): ${images[*]}"
 
-        if [ "${{ inputs.minikube }}" = "true" ]; then
+        if [ "${MINIKUBE_INPUT}" = "true" ]; then
           for image in "${images[@]}"; do
             echo "🚀 Loading ${image} into minikube..."
             minikube image load "${image}"
           done
         fi
 
-        PUSH_TO="${{ inputs.push-to }}"
+        PUSH_TO="${PUSH_TO_INPUT}"
         if [ -n "${PUSH_TO}" ]; then
-          pushed=()
+          # Preflight every destination reference before tagging or pushing anything:
+          # different source images (e.g. different registries, same name:tag) can
+          # collapse to the same destination once PUSH_TO replaces their registry host,
+          # silently overwriting one push with another. Reject that up front instead of
+          # tagging/pushing partway through.
+          declare -A dest_source
+          new_refs=()
           for image in "${images[@]}"; do
             name_tag="$("${GITHUB_ACTION_PATH}/../scripts/strip-registry.sh" "${image}")"
             new_ref="${PUSH_TO}/${name_tag}"
+            if [ -n "${dest_source[${new_ref}]+x}" ] && [ "${dest_source[${new_ref}]}" != "${image}" ]; then
+              echo "::error::push-to destination '${new_ref}' collides between '${dest_source[${new_ref}]}' and '${image}' -- retag one of the source images so they don't collapse to the same destination"
+              exit 1
+            fi
+            dest_source["${new_ref}"]="${image}"
+            new_refs+=("${new_ref}")
+          done
+
+          pushed=()
+          for i in "${!images[@]}"; do
+            image="${images[$i]}"
+            new_ref="${new_refs[$i]}"
             echo "🚀 Pushing ${new_ref} (from ${image})..."
             docker tag "${image}" "${new_ref}"
             docker push "${new_ref}"
