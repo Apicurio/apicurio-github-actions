@@ -38,13 +38,14 @@ inputs:
     default: ''
   registry-host-aliases:
     description: |
-      'hostname=ip' pairs, one per line, to resolve differently inside OLM v1's own pods
-      than they resolve on this runner. Needed for the same registry host given to
-      `insecure-registries` when it's published as a port on this runner (e.g. via
-      `docker run -p`): that only reaches this runner's own loopback, which is not the
-      same thing a pod's own network namespace means by 'localhost' -- give the
-      cluster's node IP (`minikube ip`) here instead, so catalogd/operator-controller's
-      own pulls reach it. Only applied when `olm-v1-enable` is 'true'; ignored otherwise.
+      Hostnames, one per line, to resolve as this cluster's own node IP inside OLM v1's
+      own pods, rather than however they resolve on this runner. Needed for the same
+      registry host given to `insecure-registries` when it's published as a port on this
+      runner (e.g. via `docker run -p`): that only reaches this runner's own loopback,
+      which is not the same thing a pod's own network namespace means by 'localhost' --
+      this resolves each hostname to `minikube ip` instead, so catalogd/operator-
+      controller's own pulls reach it. Only applied when `olm-v1-enable` is 'true';
+      ignored otherwise.
     required: false
     default: ''
   minikube-version:
@@ -225,9 +226,10 @@ runs:
         fi
 
         if [ -n "${REGISTRY_HOST_ALIASES}" ]; then
-          echo "🔧 Generating hostAliases for: ${REGISTRY_HOST_ALIASES}"
-          aliases_json=$(echo "${REGISTRY_HOST_ALIASES}" | jq -R -s -c '
-            split("\n") | map(select(length > 0)) | map(split("=")) | map({ip: .[1], hostnames: [.[0]]})
+          NODE_IP="$(minikube ip)"
+          echo "🔧 Generating hostAliases resolving to this cluster's node IP (${NODE_IP}): ${REGISTRY_HOST_ALIASES}"
+          aliases_json=$(echo "${REGISTRY_HOST_ALIASES}" | jq -R -s -c --arg ip "${NODE_IP}" '
+            split("\n") | map(select(length > 0)) | map({ip: $ip, hostnames: [.]})
           ')
           echo "📄 Generated hostAliases: ${aliases_json}"
           patch=$(echo "${patch}" | jq -c --argjson aliases "${aliases_json}" '. + [
