@@ -21,4 +21,17 @@ set -euo pipefail
 hash_lines="$("$(dirname "${BASH_SOURCE[0]}")/image-hashes.sh")"
 mapfile -t sorted <<< "${hash_lines}"
 IFS=-
-echo "images-${sorted[*]}"
+name="images-${sorted[*]}"
+unset IFS
+
+# Each hash is 8 chars plus a '-' separator, so the name grows with the image count;
+# with enough images its '.tar' basename exceeds Linux's usual 255-byte filename limit
+# and the save would fail only after `docker save` ran. Fail here instead, with a
+# message pointing at the fix, rather than well past where images were already saved.
+max_name_len=$((255 - 4))  # reserve 4 bytes for the '.tar' suffix
+if [ "${#name}" -gt "${max_name_len}" ]; then
+  echo "::error::derived artifact name is ${#name} chars (max ${max_name_len}) for ${#sorted[@]} image(s) -- give save-docker-image and load-docker-image an explicit, matching 'artifact-name' instead of relying on derivation for this many images" >&2
+  exit 1
+fi
+
+echo "${name}"
