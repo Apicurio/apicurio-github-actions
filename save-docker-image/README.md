@@ -103,7 +103,7 @@ Give each call its own `artifact-name`, matched by `load-docker-image` in the co
 ## Requirements
 
 - Docker must be available in the runner environment
-- Every image given must already exist locally (built or pulled)
+- Any image not already present locally is pulled automatically before saving, so it's fine to reference an already-published image without a prior `docker pull` step
 
 ## Contributing
 
