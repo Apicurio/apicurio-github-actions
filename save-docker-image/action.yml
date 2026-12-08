@@ -11,9 +11,6 @@ inputs:
       Image references to save, one per line (e.g. localhost:5000/apicurio-registry:latest,
       or just an image name to use its 'latest' tag). All are saved together into one tar via
       `docker save`, which also means layers shared between them are only stored once.
-
-      Anything not already present locally is pulled first, so an image doesn't have to be
-      `docker build`'t in this job -- it's just as fine to re-share an already-published one.
     required: true
   artifact-name:
     description: |
@@ -65,16 +62,6 @@ runs:
         if [ -z "${ARTIFACT_NAME}" ]; then
           ARTIFACT_NAME=$(printf '%s\n' "${resolved[@]}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
         fi
-
-        # Pull anything not already present locally, so this doesn't require every image
-        # to have been `docker build`'t in this job -- it's just as fine to re-share an
-        # already-published one as an artifact.
-        for image in "${resolved[@]}"; do
-          if ! docker image inspect "${image}" >/dev/null 2>&1; then
-            echo "Pulling ${image} (not present locally)..."
-            docker pull "${image}"
-          fi
-        done
 
         echo "Saving ${#resolved[@]} image(s) to artifact '${ARTIFACT_NAME}': ${resolved[*]}"
 
