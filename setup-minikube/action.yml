@@ -28,12 +28,23 @@ inputs:
     default: '1.3.0'
   insecure-registries:
     description: |
-      Registry hosts (e.g. 'localhost:5000'), one per line, that OLM v1's catalogd should
-      trust over plain HTTP when pulling catalog/bundle images -- needed because catalogd
-      pulls images itself (via containers/image), unlike everything else here that goes
-      through the node's container runtime and honors a plain `docker load`/`push-to`
-      local registry without extra configuration. Only applied when `olm-v1-enable` is
+      Registry hosts (e.g. 'registry.local:5000'), one per line, that OLM v1 should trust
+      over plain HTTP when pulling catalog/bundle images -- needed because OLM v1 pulls
+      images itself (via containers/image, in catalogd and operator-controller), rather
+      than through the node's container runtime, so a plain HTTP local registry isn't
+      automatically trusted even under driver: none. Only applied when `olm-v1-enable` is
       'true'; ignored otherwise.
+    required: false
+    default: ''
+  registry-host-aliases:
+    description: |
+      'hostname=ip' pairs, one per line, to resolve differently inside OLM v1's own pods
+      than they resolve on this runner. Needed for the same registry host given to
+      `insecure-registries` when it's published as a port on this runner (e.g. via
+      `docker run -p`): that only reaches this runner's own loopback, which is not the
+      same thing a pod's own network namespace means by 'localhost' -- give the
+      cluster's node IP (`minikube ip`) here instead, so catalogd/operator-controller's
+      own pulls reach it. Only applied when `olm-v1-enable` is 'true'; ignored otherwise.
     required: false
     default: ''
   minikube-version:
@@ -167,49 +178,69 @@ runs:
 
         echo "✅ OLM installation completed"
 
-    # catalogd pulls catalog/bundle images itself (via containers/image, the same library
-    # podman and skopeo use), rather than through the node's container runtime -- so unlike
-    # everything else here, a plain HTTP local registry isn't automatically trusted, even
-    # under driver: none. The fix is the same one containers/image's own project uses for
-    # this in its local dev setup: a registries.conf 'insecure = true' entry per host,
-    # mounted into catalogd's deployment (it isn't present in the image by default, so this
-    # adds the volume/mount rather than patching an existing one).
-    - name: Trust insecure registries for OLM v1's catalogd
-      if: inputs.olm-v1-enable == 'true' && inputs.insecure-registries != ''
+    # OLM v1 pulls catalog/bundle images itself (via containers/image, the same library
+    # podman and skopeo use, in both catalogd and operator-controller), rather than
+    # through the node's container runtime -- so, unlike everything else here, a plain
+    # local registry isn't automatically trusted or even reachable, even under driver:
+    # none. Fixed the same way containers/image's own project fixes it for its local dev
+    # setup (registries.conf 'insecure = true'), plus a hostAliases entry for when the
+    # registry is only published on this runner's own loopback, which is not reachable
+    # from inside a pod's own network namespace under the same name.
+    - name: Configure OLM v1 to reach a local registry
+      if: inputs.olm-v1-enable == 'true' && (inputs.insecure-registries != '' || inputs.registry-host-aliases != '')
       shell: bash
       env:
         INSECURE_REGISTRIES: ${{ inputs.insecure-registries }}
+        REGISTRY_HOST_ALIASES: ${{ inputs.registry-host-aliases }}
       run: |
         set -euo pipefail
-        echo "🔧 Configuring catalogd to trust insecure registries..."
+        deployments=(catalogd-controller-manager operator-controller-controller-manager)
+        patch='[]'
 
-        : > /tmp/registries.conf
-        while IFS= read -r host; do
-          host="${host#"${host%%[![:space:]]*}"}"
-          host="${host%"${host##*[![:space:]]}"}"
-          [ -z "${host}" ] && continue
-          {
-            echo "[[registry]]"
-            echo "location = \"${host}\""
-            echo "insecure = true"
-            echo ""
-          } >> /tmp/registries.conf
-        done <<< "${INSECURE_REGISTRIES}"
+        if [ -n "${INSECURE_REGISTRIES}" ]; then
+          echo "🔧 Generating registries.conf for: ${INSECURE_REGISTRIES}"
+          : > /tmp/registries.conf
+          while IFS= read -r host; do
+            host="${host#"${host%%[![:space:]]*}"}"
+            host="${host%"${host##*[![:space:]]}"}"
+            [ -z "${host}" ] && continue
+            {
+              echo "[[registry]]"
+              echo "location = \"${host}\""
+              echo "insecure = true"
+              echo ""
+            } >> /tmp/registries.conf
+          done <<< "${INSECURE_REGISTRIES}"
+          echo "📄 Generated registries.conf:"
+          cat /tmp/registries.conf
 
-        echo "📄 Generated registries.conf:"
-        cat /tmp/registries.conf
+          kubectl create configmap olm-insecure-registries -n olmv1-system \
+            --from-file=registries.conf=/tmp/registries.conf \
+            --dry-run=client -o yaml | kubectl apply -f -
 
-        kubectl create configmap catalogd-insecure-registries -n olmv1-system \
-          --from-file=registries.conf=/tmp/registries.conf \
-          --dry-run=client -o yaml | kubectl apply -f -
+          patch=$(echo "${patch}" | jq -c '. + [
+            {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "insecure-registries", "configMap": {"name": "olm-insecure-registries"}}},
+            {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-", "value": {"name": "insecure-registries", "mountPath": "/etc/containers/registries.conf", "subPath": "registries.conf"}}
+          ]')
+        fi
 
-        kubectl patch deployment catalogd-controller-manager -n olmv1-system --type=json -p '[
-          {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "insecure-registries", "configMap": {"name": "catalogd-insecure-registries"}}},
-          {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-", "value": {"name": "insecure-registries", "mountPath": "/etc/containers/registries.conf", "subPath": "registries.conf"}}
-        ]'
+        if [ -n "${REGISTRY_HOST_ALIASES}" ]; then
+          echo "🔧 Generating hostAliases for: ${REGISTRY_HOST_ALIASES}"
+          aliases_json=$(echo "${REGISTRY_HOST_ALIASES}" | jq -R -s -c '
+            split("\n") | map(select(length > 0)) | map(split("=")) | map({ip: .[1], hostnames: [.[0]]})
+          ')
+          echo "📄 Generated hostAliases: ${aliases_json}"
+          patch=$(echo "${patch}" | jq -c --argjson aliases "${aliases_json}" '. + [
+            {"op": "add", "path": "/spec/template/spec/hostAliases", "value": $aliases}
+          ]')
+        fi
 
-        kubectl rollout status deployment/catalogd-controller-manager -n olmv1-system --timeout=120s
-        echo "✅ catalogd now trusts: ${INSECURE_REGISTRIES}"
+        for deployment in "${deployments[@]}"; do
+          echo "🚀 Patching ${deployment}..."
+          kubectl patch deployment "${deployment}" -n olmv1-system --type=json -p "${patch}"
+          kubectl rollout status "deployment/${deployment}" -n olmv1-system --timeout=120s
+        done
+        echo "✅ OLM v1 configured to reach: ${INSECURE_REGISTRIES} ${REGISTRY_HOST_ALIASES}"
 
     - name: Setup Minikube tunnel
       shell: bash
