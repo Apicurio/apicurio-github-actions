@@ -8,15 +8,17 @@ branding:
 inputs:
   images:
     description: |
-      The same `images` input given to the matching save-docker-image step (same list,
-      same order doesn't matter), used to derive the artifact name to download -- not
-      used to pick which images to load, since `docker load` always restores everything
-      in the tar. Needed unless `artifact-name` is given explicitly instead.
+      The same `images` input given to the matching save-docker-image step, or just the
+      subset this load step actually needs -- used to find the artifact to download, not
+      to pick which images to load, since `docker load` always restores everything in the
+      tar. Needed unless `artifact-name` is given explicitly instead.
 
-      If this load step only needs some of what was saved, it still has to list every
-      image the save step did, not just the subset it needs, for the derived name to
-      match; give both calls an explicit, matching artifact-name instead if that's
-      inconvenient.
+      A subset is resolved against this run's own artifacts via the Actions API, so it
+      finds the one save-docker-image call that covers it even if that call saved more
+      images than asked for here. That needs 'actions: read' on the token (add it to the
+      calling workflow's `permissions:` if it's declared explicitly); without it, or if the
+      lookup doesn't find exactly one match, this falls back to requiring the exact, full
+      list save-docker-image was given, and fails if that doesn't match either.
     required: false
     default: ''
   artifact-name:
@@ -51,16 +53,25 @@ runs:
     - name: Resolve artifact name
       id: resolve
       shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         ARTIFACT_NAME="${{ inputs.artifact-name }}"
         if [ -z "${ARTIFACT_NAME}" ]; then
           IMAGES="${{ inputs.images }}"
           if [ -z "${IMAGES}" ]; then
-            echo "::error::give either 'images' (same as the matching save-docker-image step) or an explicit 'artifact-name'"
+            echo "::error::give either 'images' (the matching save-docker-image step's list, or a subset) or an explicit 'artifact-name'"
             exit 1
           fi
-          ARTIFACT_NAME=$(printf '%s\n' "${IMAGES}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
+
+          if FOUND=$(printf '%s\n' "${IMAGES}" | "${GITHUB_ACTION_PATH}/../scripts/find-artifact-by-images.sh"); then
+            ARTIFACT_NAME="${FOUND}"
+            echo "Found this run's artifact covering the requested images: ${ARTIFACT_NAME}"
+          else
+            echo "::notice::falling back to the exact-list derivation (give 'artifact-name' explicitly to avoid this, or to use a subset)"
+            ARTIFACT_NAME=$(printf '%s\n' "${IMAGES}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
+          fi
         fi
         echo "artifact-name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
 
