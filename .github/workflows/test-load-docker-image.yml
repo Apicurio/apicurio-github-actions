@@ -98,6 +98,7 @@ jobs:
     - name: Test explicit artifact-name override
       run: |
         docker rmi test-load-a:1 test-load-b:1
+        docker tag alpine:3.19 test-load-a:1
 
     - name: Save with an explicit artifact-name
       uses: ./save-docker-image
@@ -122,6 +123,8 @@ jobs:
     - name: Test subset lookup via the Actions API
       run: |
         docker rmi test-load-a:1
+        docker tag alpine:3.19 test-load-a:1
+        docker tag alpine:3.19 test-load-b:1
         docker tag alpine:3.19 test-load-c:1
 
     - name: Save three images together
@@ -132,13 +135,18 @@ jobs:
           test-load-b:1
           test-load-c:1
 
-    - name: Load only two of the three (a genuine subset)
+    - name: Load a subset that only the three-image artifact covers
       id: test-subset
       uses: ./load-docker-image
       with:
+        # a+c, not a+b: an earlier step already saved an exact a+b artifact, which would
+        # also be a valid (if coincidental) superset match for a+b and defeat the point of
+        # this test -- no artifact in this run has exactly a+c, so only the three-image
+        # one (a+b+c) can match, genuinely exercising the subset lookup rather than an
+        # exact match that happens to already exist.
         images: |
           test-load-a:1
-          test-load-b:1
+          test-load-c:1
 
     - name: Verify subset lookup found the three-image artifact
       run: |
@@ -153,7 +161,6 @@ jobs:
           exit 1
         fi
         echo "✅ Subset lookup test passed"
-        echo "✅ Explicit artifact-name test passed"
 
     - name: Test summary
       run: |

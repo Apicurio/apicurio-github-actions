@@ -13,6 +13,12 @@
 # Usage: derive-artifact-name.sh <<< "$images"   (one reference per line)
 set -euo pipefail
 
-mapfile -t sorted < <("$(dirname "${BASH_SOURCE[0]}")/image-hashes.sh")
+# A plain command-substitution assignment (not `mapfile < <(...)`) so that image-hashes.sh
+# failing (e.g. on empty input) actually stops this script under `set -e` -- a process
+# substitution's exit status is not propagated to the command reading from it, and a
+# previous version of this script silently printed "images-" with no hashes instead of
+# failing when its input was empty.
+hash_lines="$("$(dirname "${BASH_SOURCE[0]}")/image-hashes.sh")"
+mapfile -t sorted <<< "${hash_lines}"
 IFS=-
 echo "images-${sorted[*]}"
