@@ -6,10 +6,26 @@ branding:
   color: 'green'
 
 inputs:
-  artifact-name:
-    description: 'Name of the artifact created by save-docker-image. Must match what that step used.'
+  images:
+    description: |
+      The same `images` input given to the matching save-docker-image step (same list,
+      same order doesn't matter), used to derive the artifact name to download -- not
+      used to pick which images to load, since `docker load` always restores everything
+      in the tar. Needed unless `artifact-name` is given explicitly instead.
+
+      If this load step only needs some of what was saved, it still has to list every
+      image the save step did, not just the subset it needs, for the derived name to
+      match; give both calls an explicit, matching artifact-name instead if that's
+      inconvenient.
     required: false
-    default: 'docker-images'
+    default: ''
+  artifact-name:
+    description: |
+      Name of the artifact created by save-docker-image. Overrides `images`-based
+      derivation; required if that save-docker-image step was also given an explicit
+      artifact-name, since derivation won't reproduce an arbitrary one.
+    required: false
+    default: ''
   minikube:
     description: |
       Also run `minikube image load` for each loaded image. Needed only when the cluster's
@@ -32,10 +48,26 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Resolve artifact name
+      id: resolve
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARTIFACT_NAME="${{ inputs.artifact-name }}"
+        if [ -z "${ARTIFACT_NAME}" ]; then
+          IMAGES="${{ inputs.images }}"
+          if [ -z "${IMAGES}" ]; then
+            echo "::error::give either 'images' (same as the matching save-docker-image step) or an explicit 'artifact-name'"
+            exit 1
+          fi
+          ARTIFACT_NAME=$(printf '%s\n' "${IMAGES}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
+        fi
+        echo "artifact-name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+
     - name: Download Docker images artifact
       uses: actions/download-artifact@v4
       with:
-        name: ${{ inputs.artifact-name }}
+        name: ${{ steps.resolve.outputs.artifact-name }}
         path: /tmp/apicurio-docker-images-download
 
     - name: Load Docker images
@@ -43,7 +75,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        IMAGE_FILE="/tmp/apicurio-docker-images-download/${{ inputs.artifact-name }}.tar"
+        IMAGE_FILE="/tmp/apicurio-docker-images-download/${{ steps.resolve.outputs.artifact-name }}.tar"
 
         if [ ! -f "${IMAGE_FILE}" ]; then
           echo "::error::Downloaded tar not found: ${IMAGE_FILE}"

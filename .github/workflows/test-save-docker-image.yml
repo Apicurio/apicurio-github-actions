@@ -7,6 +7,47 @@ on:
   workflow_dispatch:
 
 jobs:
+  test-derive-artifact-name:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Same images, different order, must derive the same name
+      run: |
+        A=$(printf 'localhost:5000/apicurio-registry:abc123\nlocalhost:5000/apicurio-registry-gitops-sync:abc123\n' | ./scripts/derive-artifact-name.sh)
+        B=$(printf 'localhost:5000/apicurio-registry-gitops-sync:abc123\nlocalhost:5000/apicurio-registry:abc123\n' | ./scripts/derive-artifact-name.sh)
+        echo "A=$A"
+        echo "B=$B"
+        if [ "$A" != "$B" ]; then
+          echo "❌ Error: order-independence broken ($A != $B)"
+          exit 1
+        fi
+        echo "✅ Order-independence test passed"
+
+    - name: Different tag must derive a different name
+      run: |
+        A=$(printf 'my-app:abc123\n' | ./scripts/derive-artifact-name.sh)
+        B=$(printf 'my-app:def456\n' | ./scripts/derive-artifact-name.sh)
+        if [ "$A" = "$B" ]; then
+          echo "❌ Error: different tags derived the same name"
+          exit 1
+        fi
+        echo "✅ Different-tag test passed"
+
+    - name: Empty input must fail
+      id: test-empty
+      continue-on-error: true
+      run: printf '' | ./scripts/derive-artifact-name.sh
+
+    - name: Verify empty-input failure
+      run: |
+        if [ "${{ steps.test-empty.outcome }}" = "success" ]; then
+          echo "❌ Error: derive-artifact-name.sh should have failed on empty input"
+          exit 1
+        fi
+        echo "✅ Empty-input test passed"
+
   test-save-docker-image:
     runs-on: ubuntu-latest
 
@@ -21,7 +62,7 @@ jobs:
         docker tag alpine:3.19 test-save-multi-a:1
         docker tag alpine:3.19 test-save-multi-b:1
 
-    - name: Test single image
+    - name: Test single image with explicit artifact-name
       id: test-single
       uses: ./save-docker-image
       with:
@@ -31,10 +72,15 @@ jobs:
     - name: Verify single image output
       run: |
         echo "Images: ${{ steps.test-single.outputs.images }}"
+        echo "Artifact name: ${{ steps.test-single.outputs.artifact-name }}"
         echo "File size: ${{ steps.test-single.outputs.file-size }}"
 
         if [ "${{ steps.test-single.outputs.images }}" != "test-save-single:1" ]; then
           echo "❌ Error: unexpected images output"
+          exit 1
+        fi
+        if [ "${{ steps.test-single.outputs.artifact-name }}" != "test-single" ]; then
+          echo "❌ Error: explicit artifact-name was not used as-is"
           exit 1
         fi
         if [ -z "${{ steps.test-single.outputs.file-size }}" ]; then
@@ -43,29 +89,33 @@ jobs:
         fi
         echo "✅ Single image test passed"
 
-    - name: Test multiple images in one artifact
+    - name: Test multiple images, auto-derived artifact-name
       id: test-multi
       uses: ./save-docker-image
       with:
         images: |
           test-save-multi-a:1
           test-save-multi-b:1
-        artifact-name: 'test-multi'
 
     - name: Verify multi-image output
       run: |
         echo "Images: ${{ steps.test-multi.outputs.images }}"
+        echo "Derived artifact name: ${{ steps.test-multi.outputs.artifact-name }}"
         LINES=$(printf '%s\n' "${{ steps.test-multi.outputs.images }}" | wc -l)
         if [ "$LINES" -ne 2 ]; then
           echo "❌ Error: expected 2 image lines, got $LINES"
           exit 1
         fi
-        echo "✅ Multi-image test passed"
+        case "${{ steps.test-multi.outputs.artifact-name }}" in
+          images-*) ;;
+          *) echo "❌ Error: derived artifact-name doesn't look derived"; exit 1 ;;
+        esac
+        echo "✅ Multi-image auto-derived-name test passed"
 
     - name: Test round-trip load (within the same job)
       run: |
-        docker rmi test-save-single:1 test-save-multi-a:1 test-save-multi-b:1
-        docker load -i /tmp/apicurio-docker-images/test-multi.tar
+        docker rmi test-save-multi-a:1 test-save-multi-b:1
+        docker load -i /tmp/apicurio-docker-images/${{ steps.test-multi.outputs.artifact-name }}.tar
         if ! docker images | grep -q "test-save-multi-a"; then
           echo "❌ Error: multi-image tar does not load back correctly"
           exit 1
@@ -75,8 +125,8 @@ jobs:
     - name: Test summary
       run: |
         echo "## Test Results 🧪" >> $GITHUB_STEP_SUMMARY
-        echo "✅ Single image test: PASSED" >> $GITHUB_STEP_SUMMARY
-        echo "✅ Multi-image test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Single image (explicit artifact-name) test: PASSED" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Multi-image (auto-derived artifact-name) test: PASSED" >> $GITHUB_STEP_SUMMARY
         echo "✅ Round-trip load test: PASSED" >> $GITHUB_STEP_SUMMARY
 
   test-error-handling:

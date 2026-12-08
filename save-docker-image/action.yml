@@ -14,10 +14,13 @@ inputs:
     required: true
   artifact-name:
     description: |
-      Name for the uploaded artifact. The default is fine for a job with a single
-      save-docker-image step; give each step its own name if a job calls it more than once.
+      Name for the uploaded artifact. Left empty (the default), it's derived from `images`
+      (see scripts/derive-artifact-name.sh), so a load-docker-image step given the same
+      `images` input always finds the right artifact without anything to keep in sync by
+      hand. Give an explicit name if you want a readable one, or if a load step needs a
+      different `images` list than this save step used (for example, a subset).
     required: false
-    default: 'docker-images'
+    default: ''
   retention-days:
     description: 'Number of days to retain the artifact'
     required: false
@@ -27,6 +30,9 @@ outputs:
   images:
     description: 'The image references actually saved, one per line (same as the images input, normalized) -- pass this straight to load-docker-image.'
     value: ${{ steps.save.outputs.images }}
+  artifact-name:
+    description: 'The artifact name used, explicit or derived.'
+    value: ${{ steps.save.outputs.artifact-name }}
   file-size:
     description: 'Size of the saved tar file in bytes'
     value: ${{ steps.save.outputs.file-size }}
@@ -52,10 +58,14 @@ runs:
           exit 1
         fi
 
-        echo "Saving ${#resolved[@]} image(s): ${resolved[*]}"
+        ARTIFACT_NAME="${{ inputs.artifact-name }}"
+        if [ -z "${ARTIFACT_NAME}" ]; then
+          ARTIFACT_NAME=$(printf '%s\n' "${resolved[@]}" | "${GITHUB_ACTION_PATH}/../scripts/derive-artifact-name.sh")
+        fi
+        echo "Saving ${#resolved[@]} image(s) to artifact '${ARTIFACT_NAME}': ${resolved[*]}"
 
         mkdir -p /tmp/apicurio-docker-images
-        OUTPUT_PATH="/tmp/apicurio-docker-images/${{ inputs.artifact-name }}.tar"
+        OUTPUT_PATH="/tmp/apicurio-docker-images/${ARTIFACT_NAME}.tar"
         docker save "${resolved[@]}" -o "${OUTPUT_PATH}"
 
         FILE_SIZE=$(stat -c%s "${OUTPUT_PATH}" 2>/dev/null || stat -f%z "${OUTPUT_PATH}" 2>/dev/null || echo "unknown")
@@ -63,6 +73,7 @@ runs:
 
         {
           echo "path=${OUTPUT_PATH}"
+          echo "artifact-name=${ARTIFACT_NAME}"
           echo "file-size=${FILE_SIZE}"
           echo "images<<EOF_IMAGES"
           printf '%s\n' "${resolved[@]}"
@@ -72,7 +83,7 @@ runs:
     - name: Upload Docker images artifact
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ inputs.artifact-name }}
+        name: ${{ steps.save.outputs.artifact-name }}
         path: ${{ steps.save.outputs.path }}
         retention-days: ${{ inputs.retention-days }}
         compression-level: 0
