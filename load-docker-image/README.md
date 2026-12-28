@@ -24,6 +24,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+    - uses: actions/checkout@v4
     - run: docker build -t my-app:${{ github.sha }} .
     - uses: apicurio/apicurio-github-actions/save-docker-image@v3
       with:
@@ -92,6 +93,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+    - uses: actions/checkout@v4
     - run: docker build -t my-app:${{ github.sha }} .
     - run: docker build -t my-sidecar:${{ github.sha }} .
     - uses: apicurio/apicurio-github-actions/save-docker-image@v3

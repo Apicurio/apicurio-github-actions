@@ -38,6 +38,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+    - name: Check out the repository
+      uses: actions/checkout@v4
     - name: Build
       run: docker build -t my-app:${{ github.sha }} .
     - name: Save Docker image
